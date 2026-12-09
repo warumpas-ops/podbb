@@ -168,6 +168,10 @@ public class HttpHelper {
     }
 
     public static HttpURLConnection openWithRedirects(String urlStr, String acceptHeader, String extraUserAgent) throws Exception {
+        return openWithRedirects(urlStr, acceptHeader, extraUserAgent, null);
+    }
+
+    public static HttpURLConnection openWithRedirects(String urlStr, String acceptHeader, String extraUserAgent, String acceptEncoding) throws Exception {
         String currentUrl = urlStr;
         int redirectCount = 0;
         final int maxRedirects = 12;
@@ -181,8 +185,7 @@ public class HttpHelper {
                 conn = openConnection(currentUrl);
                 if (acceptHeader != null) conn.setRequestProperty("Accept", acceptHeader);
                 if (extraUserAgent != null) conn.setRequestProperty("User-Agent", extraUserAgent);
-                // NOTE: Accept-Encoding is NOT set here — RSS caller sets it after getting the conn
-                // Image requests must NOT send Accept-Encoding: identity (breaks CDNs)
+                if (acceptEncoding != null) conn.setRequestProperty("Accept-Encoding", acceptEncoding);
                 status = conn.getResponseCode();
 
                 // If WAF / CDN blocked request with 403 Forbidden or 406 Not Acceptable, retry once with standard Desktop Chrome UA & */* Accept
@@ -192,6 +195,7 @@ public class HttpHelper {
                         conn = openConnection(currentUrl);
                         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
                         conn.setRequestProperty("Accept", "*/*");
+                        if (acceptEncoding != null) conn.setRequestProperty("Accept-Encoding", acceptEncoding);
                         status = conn.getResponseCode();
                     } catch (Exception ignored) {}
                 }
@@ -264,9 +268,7 @@ public class HttpHelper {
     }
 
     public static String fetchString(String urlStr) throws Exception {
-        HttpURLConnection conn = openWithRedirects(urlStr);
-        // Tell server we prefer plain text — avoids gzip on BB10 runtimes
-        conn.setRequestProperty("Accept-Encoding", "identity");
+        HttpURLConnection conn = openWithRedirects(urlStr, "application/json,*/*;q=0.8", null, "identity");
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) {
             conn.disconnect();

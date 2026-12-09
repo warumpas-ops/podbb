@@ -7,16 +7,40 @@ android {
         applicationId 'com.podbb.app'
         minSdkVersion 14
         targetSdkVersion 18
-        versionCode 170
-        versionName '1.7.0'
+        versionCode 171
+        versionName '1.7.1'
+    }
+    signingConfigs {
+        release {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            v1SigningEnabled true
+            v2SigningEnabled true
+        }
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            v1SigningEnabled true
+            v2SigningEnabled true
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
     buildTypes {
-        release { minifyEnabled false }
-        debug   { debuggable true }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            debuggable true
+            signingConfig signingConfigs.debug
+        }
     }
     lint { abortOnError false }
 }
