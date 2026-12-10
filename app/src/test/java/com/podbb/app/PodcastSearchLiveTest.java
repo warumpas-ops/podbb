@@ -7,6 +7,13 @@ import static org.junit.Assert.*;
 public class PodcastSearchLiveTest {
 
     @Test
+    public void testBuzzsproutFeed() throws Exception {
+        String xml = HttpHelper.fetchString("https://rss.buzzsprout.com/2620738.rss");
+        assertNotNull(xml);
+        assertTrue("Expected RSS XML, got len=" + xml.length(), xml.contains("<rss") || xml.contains("<channel"));
+    }
+
+    @Test
     public void testItunesSearchLiveTls() throws Exception {
         String json = HttpHelper.fetchString("https://itunes.apple.com/search?term=joe+rogan&entity=podcast&limit=5");
         assertNotNull(json);

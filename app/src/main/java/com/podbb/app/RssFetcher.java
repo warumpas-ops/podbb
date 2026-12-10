@@ -97,7 +97,7 @@ public class RssFetcher {
         HttpURLConnection conn = HttpHelper.openWithRedirects(
                 feedUrl,
                 "text/xml,application/xml,application/rss+xml,application/atom+xml,*/*;q=0.8",
-                null
+                "PodcastAddict/v5 - Dalvik/2.1.0"
         );
 
         // getResponseCode() is safe to call here — HttpHelper.openWithRedirects already
