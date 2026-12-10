@@ -225,16 +225,26 @@ public class HttpHelper {
                 if (acceptEncoding != null) conn.setRequestProperty("Accept-Encoding", acceptEncoding);
                 status = conn.getResponseCode();
 
-                // If WAF / CDN blocked request with 403 Forbidden or 406 Not Acceptable, retry once with standard Desktop Chrome UA & */* Accept
+                // If WAF / CDN blocked request with 403 Forbidden or 406 Not Acceptable,
+                // retry first with a standard podcast client UA (whitelisted by Buzzsprout/Podbean/Cloudflare),
+                // then with Desktop Chrome UA.
                 if (status == 403 || status == 406) {
-                    try {
-                        conn.disconnect();
-                        conn = openConnection(currentUrl);
-                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
-                        conn.setRequestProperty("Accept", "*/*");
-                        if (acceptEncoding != null) conn.setRequestProperty("Accept-Encoding", acceptEncoding);
-                        status = conn.getResponseCode();
-                    } catch (Exception ignored) {}
+                    String[] fallbackUas = {
+                        "PodcastAddict/v5 - Dalvik/2.1.0",
+                        "Overcast/3.0 (+http://overcast.fm/; iOS podcast app)",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+                    };
+                    for (String fallbackUa : fallbackUas) {
+                        if (status != 403 && status != 406) break;
+                        try {
+                            conn.disconnect();
+                            conn = openConnection(currentUrl);
+                            conn.setRequestProperty("User-Agent", fallbackUa);
+                            conn.setRequestProperty("Accept", acceptHeader != null ? acceptHeader : "*/*");
+                            if (acceptEncoding != null) conn.setRequestProperty("Accept-Encoding", acceptEncoding);
+                            status = conn.getResponseCode();
+                        } catch (Exception ignored) {}
+                    }
                 }
             } catch (javax.net.ssl.SSLException | java.security.GeneralSecurityException sslErr) {
                 if (firstHttpsError == null) firstHttpsError = sslErr;
