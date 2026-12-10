@@ -42,6 +42,7 @@ public class PodcastSearchEngine {
             return results;
         }
 
+        Exception lastError = null;
         // Strategy 1: Apple iTunes Podcast Search API (global, up-to-date, canonical feed URLs)
         try {
             String encoded = URLEncoder.encode(query, "UTF-8");
@@ -76,6 +77,7 @@ public class PodcastSearchEngine {
                 }
             }
         } catch (Exception e) {
+            lastError = e;
             Log.e(TAG, "iTunes search failed: " + e.getMessage(), e);
         }
 
@@ -112,9 +114,13 @@ public class PodcastSearchEngine {
                 }
             }
         } catch (Exception e) {
+            if (lastError == null) lastError = e;
             Log.e(TAG, "iTunes fallback search failed: " + e.getMessage(), e);
         }
 
+        if (results.isEmpty() && lastError != null) {
+            throw lastError;
+        }
         Log.d(TAG, "Final result count: " + results.size());
         return results;
     }

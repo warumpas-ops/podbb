@@ -55,15 +55,10 @@ public class HttpHelper {
                 }
             };
 
-            SSLContext sslContext;
-            try {
-                sslContext = SSLContext.getInstance("TLSv1.2");
-            } catch (Exception e) {
-                sslContext = SSLContext.getInstance("TLS");
-            }
+            SSLContext sslContext = SSLContext.getInstance("TLS");
             sslContext.init(null, trustAllCerts, new SecureRandom());
 
-            // Wrap to force enable TLSv1.2 and modern cipher suites on Android 4.3 / BB10 runtime
+            // Enable TLSv1.2/1.1/1.0 only (exclude SSLv3, keep default cipher suites) — proven on BB10
             final SSLSocketFactory defaultFactory = sslContext.getSocketFactory();
             sslSocketFactory = new SSLSocketFactory() {
                 private Socket enableProtocols(Socket socket, String host) {
@@ -71,27 +66,18 @@ public class HttpHelper {
                         SSLSocket ssl = (SSLSocket) socket;
                         try {
                             String[] supported = ssl.getSupportedProtocols();
-                            if (supported != null && supported.length > 0) {
-                                ssl.setEnabledProtocols(supported);
+                            java.util.List<String> enabled = new java.util.ArrayList<String>();
+                            if (supported != null) {
+                                for (String p : supported) {
+                                    if ("TLSv1.2".equals(p) || "TLSv1.1".equals(p) || "TLSv1".equals(p)) {
+                                        enabled.add(p);
+                                    }
+                                }
+                            }
+                            if (!enabled.isEmpty()) {
+                                ssl.setEnabledProtocols(enabled.toArray(new String[0]));
                             }
                         } catch (Exception ignored) {}
-                        try {
-                            String[] supportedCiphers = ssl.getSupportedCipherSuites();
-                            if (supportedCiphers != null && supportedCiphers.length > 0) {
-                                ssl.setEnabledCipherSuites(supportedCiphers);
-                            }
-                        } catch (Exception ignored) {}
-                        // Set SNI hostname via reflection if host is a non-empty String
-                        if (host != null && !host.isEmpty()) {
-                            try {
-                                Method setHostname = ssl.getClass().getMethod("setHostname", String.class);
-                                setHostname.invoke(ssl, host);
-                            } catch (Exception ignored) {}
-                            try {
-                                Method setUseSessionTickets = ssl.getClass().getMethod("setUseSessionTickets", boolean.class);
-                                setUseSessionTickets.invoke(ssl, true);
-                            } catch (Exception ignored) {}
-                        }
                     }
                     return socket;
                 }
