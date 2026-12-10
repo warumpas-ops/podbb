@@ -93,6 +93,11 @@ public class HttpHelper {
                 }
 
                 @Override
+                public Socket createSocket() throws IOException {
+                    return enableProtocols(defaultFactory.createSocket(), null);
+                }
+
+                @Override
                 public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
                     return enableProtocols(defaultFactory.createSocket(s, host, port, autoClose), host);
                 }
@@ -162,6 +167,7 @@ public class HttpHelper {
         int redirectCount = 0;
         final int maxRedirects = 12;
         Set<String> visited = new HashSet<>();
+        Exception firstHttpsError = null;
 
         while (redirectCount < maxRedirects) {
             HttpURLConnection conn = null;
@@ -186,6 +192,7 @@ public class HttpHelper {
                     } catch (Exception ignored) {}
                 }
             } catch (javax.net.ssl.SSLException | java.security.GeneralSecurityException sslErr) {
+                if (firstHttpsError == null) firstHttpsError = sslErr;
                 // HTTPS failed — TLS/cipher mismatch. Try plain HTTP fallback.
                 if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
                 if (currentUrl.startsWith("https://")) {
@@ -199,6 +206,7 @@ public class HttpHelper {
                 }
                 throw sslErr;
             } catch (IOException ioErr) {
+                if (firstHttpsError == null && currentUrl.startsWith("https://")) firstHttpsError = ioErr;
                 // On BB10, some TLS failures surface as plain IOException (not SSLException).
                 // ONLY downgrade to HTTP if this was an HTTPS URL — for plain http:// let it throw
                 // (a plain http:// IOException is a real failure like timeout or connection refused).
@@ -232,14 +240,8 @@ public class HttpHelper {
 
                 visited.add(currentUrl);
                 if (visited.contains(newUrl)) {
-                    // Loop detected — try one HTTP downgrade if the loop is https->http->https
-                    if (newUrl.startsWith("https://")) {
-                        String httpFallback = newUrl.replaceFirst("^https://", "http://");
-                        if (!visited.contains(httpFallback)) {
-                            currentUrl = httpFallback;
-                            redirectCount++;
-                            continue;
-                        }
+                    if (firstHttpsError != null) {
+                        throw firstHttpsError;
                     }
                     throw new Exception("Redirect loop detected for " + newUrl);
                 }

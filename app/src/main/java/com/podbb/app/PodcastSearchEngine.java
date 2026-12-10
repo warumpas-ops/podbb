@@ -118,6 +118,32 @@ public class PodcastSearchEngine {
             Log.e(TAG, "iTunes fallback search failed: " + e.getMessage(), e);
         }
 
+        // Strategy 2: fyyd.de podcast directory fallback
+        try {
+            String encoded = URLEncoder.encode(query, "UTF-8");
+            String fyydUrl = "https://api.fyyd.de/0.2/search/podcast?title=" + encoded + "&count=40";
+            Log.d(TAG, "fyyd search: " + fyydUrl);
+            String jsonStr = HttpHelper.fetchString(fyydUrl);
+            JSONObject root = new JSONObject(jsonStr);
+            JSONArray items = root.optJSONArray("data");
+            if (items != null && items.length() > 0) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject obj = items.getJSONObject(i);
+                    String feedUrl = obj.optString("xmlURL", "");
+                    if (feedUrl.isEmpty()) continue;
+                    String title = obj.optString("title", "Podcast");
+                    String author = obj.optString("author", "");
+                    String desc = obj.optString("description", "Podcast");
+                    String logo = obj.optString("imgURL", "");
+                    String pid = String.valueOf(obj.optLong("id", feedUrl.hashCode()));
+                    results.add(new Podcast(title, author, desc, logo, feedUrl, pid));
+                }
+            }
+        } catch (Exception e) {
+            if (lastError == null) lastError = e;
+            Log.e(TAG, "fyyd search failed: " + e.getMessage(), e);
+        }
+
         if (results.isEmpty() && lastError != null) {
             throw lastError;
         }
