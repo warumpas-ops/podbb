@@ -34,9 +34,11 @@ import javax.net.ssl.X509TrustManager;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
 
+import okhttp3.ConnectionSpec;
 import okhttp3.OkHttpClient;
 import okhttp3.OkUrlFactory;
 import okhttp3.Protocol;
+import okhttp3.TlsVersion;
 
 public class HttpHelper {
 
@@ -90,7 +92,8 @@ public class HttpHelper {
                             java.util.List<String> enabled = new java.util.ArrayList<String>();
                             if (supported != null) {
                                 for (String p : supported) {
-                                    if ("TLSv1.3".equals(p) || "TLSv1.2".equals(p) || "TLSv1.1".equals(p) || "TLSv1".equals(p)) {
+                                    // Use TLS 1.2 (avoid BCJSSE TLS 1.3 illegal_parameter(47) on Android 4.3)
+                                    if ("TLSv1.2".equals(p) || "TLSv1.1".equals(p) || "TLSv1".equals(p)) {
                                         enabled.add(p);
                                     }
                                 }
@@ -148,9 +151,15 @@ public class HttpHelper {
             HttpsURLConnection.setDefaultSSLSocketFactory(sslSocketFactory);
             HttpsURLConnection.setDefaultHostnameVerifier(trustAllHostnames);
 
+            ConnectionSpec tls12Spec = new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                    .tlsVersions(TlsVersion.TLS_1_2, TlsVersion.TLS_1_1, TlsVersion.TLS_1_0)
+                    .allEnabledCipherSuites()
+                    .build();
+
             OkHttpClient client = new OkHttpClient.Builder()
                     .sslSocketFactory(sslSocketFactory, trustAllManager)
                     .hostnameVerifier(trustAllHostnames)
+                    .connectionSpecs(Arrays.asList(tls12Spec, ConnectionSpec.CLEARTEXT))
                     .connectTimeout(20, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .followRedirects(false)

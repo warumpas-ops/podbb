@@ -22,10 +22,42 @@ public class PodcastSearchLiveTest {
 
     @Test
     public void testPodcastSearchEngine() throws Exception {
-        List<Podcast> results = PodcastSearchEngine.search("lex fridman");
-        assertNotNull(results);
-        assertFalse("Expected non-empty podcast search results", results.isEmpty());
-        assertNotNull(results.get(0).feedUrl);
-        assertFalse(results.get(0).feedUrl.isEmpty());
+        String[] queries = {"joe rogan", "huberman", "npr"};
+        int tlsFailures = 0;
+        int okCount = 0;
+        StringBuilder errs = new StringBuilder();
+
+        for (String q : queries) {
+            List<Podcast> results = PodcastSearchEngine.search(q);
+            assertNotNull(results);
+            assertFalse("Expected non-empty results for " + q, results.isEmpty());
+
+            for (int i = 0; i < Math.min(3, results.size()); i++) {
+                Podcast p = results.get(i);
+                try {
+                    String feed = HttpHelper.fetchString(p.feedUrl);
+                    if (feed.length() > 100) okCount++;
+                } catch (Exception e) {
+                    String msg = String.valueOf(e.getMessage());
+                    if (!msg.startsWith("HTTP 4")) {
+                        tlsFailures++;
+                        errs.append("FEED FAIL ").append(p.feedUrl).append(": ").append(e).append("\n");
+                    }
+                }
+                if (p.imageUrl != null && !p.imageUrl.isEmpty()) {
+                    try {
+                        java.net.HttpURLConnection conn = HttpHelper.openWithRedirects(p.imageUrl);
+                        int code = conn.getResponseCode();
+                        conn.disconnect();
+                        if (code >= 200 && code < 300) okCount++;
+                    } catch (Exception e) {
+                        tlsFailures++;
+                        errs.append("COVER FAIL ").append(p.imageUrl).append(": ").append(e).append("\n");
+                    }
+                }
+            }
+        }
+        assertTrue("Expected working feeds/covers, got " + okCount, okCount >= 10);
+        assertEquals(errs.toString(), 0, tlsFailures);
     }
 }
