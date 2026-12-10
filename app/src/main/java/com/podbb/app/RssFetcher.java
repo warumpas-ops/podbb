@@ -1,6 +1,8 @@
 package com.podbb.app;
 
 import android.util.Xml;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -61,6 +63,14 @@ public class RssFetcher {
                     }
                 }
             } catch (Exception ignored) {}
+
+            // Fallback 3: Fetch episodes directly from iTunes Lookup API (bypasses 403/Cloudflare RSS blocks)
+            try {
+                FeedResult itunesFeed = fetchEpisodesFromItunes(itunesId);
+                if (itunesFeed != null && !itunesFeed.episodes.isEmpty()) {
+                    return itunesFeed;
+                }
+            } catch (Exception ignored) {}
         }
 
         // All fallbacks exhausted — throw a user-friendly message
@@ -76,6 +86,67 @@ public class RssFetcher {
         if (msg.contains("refused") || msg.contains("ECONNREFUSED"))
             throw new Exception("Connection refused — server is down");
         throw primaryErr;
+    }
+
+    /**
+     * Fetches podcast episodes directly from Apple iTunes Lookup API.
+     * Used as fallback when the host's RSS feed blocks requests (e.g. Cloudflare 403).
+     */
+    public static FeedResult fetchEpisodesFromItunes(String itunesId) throws Exception {
+        if (itunesId == null || itunesId.trim().isEmpty()) return null;
+        String url = "https://itunes.apple.com/lookup?id=" + itunesId.trim()
+                + "&media=podcast&entity=podcastEpisode&limit=200";
+        String json = HttpHelper.fetchString(url);
+        JSONObject root = new JSONObject(json);
+        JSONArray results = root.optJSONArray("results");
+        if (results == null || results.length() == 0) return null;
+
+        FeedResult feed = new FeedResult();
+        SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        isoFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject obj = results.optJSONObject(i);
+            if (obj == null) continue;
+            String wrapper = obj.optString("wrapperType", "");
+            if ("collection".equals(wrapper)) {
+                if (feed.channelTitle == null || feed.channelTitle.isEmpty()) {
+                    feed.channelTitle = obj.optString("collectionName", "");
+                }
+                if (feed.channelImageUrl == null || feed.channelImageUrl.isEmpty()) {
+                    String art = obj.optString("artworkUrl600", "");
+                    if (art.isEmpty()) art = obj.optString("artworkUrl100", "");
+                    feed.channelImageUrl = art;
+                }
+            } else if ("podcastEpisode".equals(wrapper)) {
+                String audioUrl = obj.optString("episodeUrl", "");
+                if (audioUrl.isEmpty()) continue;
+
+                Episode ep = new Episode();
+                ep.title = obj.optString("trackName", "Episode");
+                ep.description = obj.optString("description", "");
+                ep.audioUrl = audioUrl;
+                ep.guid = obj.optString("episodeGuid", "");
+                if (ep.guid.isEmpty()) ep.guid = String.valueOf(obj.optLong("trackId", audioUrl.hashCode()));
+
+                long durMs = obj.optLong("trackTimeMillis", 0);
+                if (durMs > 0) ep.durationSeconds = (int) (durMs / 1000L);
+
+                String rel = obj.optString("releaseDate", "");
+                if (!rel.isEmpty()) {
+                    try {
+                        ep.pubDate = isoFmt.parse(rel).getTime();
+                    } catch (Exception ignored) {}
+                }
+
+                String epArt = obj.optString("artworkUrl600", "");
+                if (epArt.isEmpty()) epArt = obj.optString("artworkUrl160", "");
+                ep.imageUrl = epArt;
+
+                feed.episodes.add(ep);
+            }
+        }
+        return feed;
     }
 
     /** Extract feedUrl field from iTunes lookup JSON response */

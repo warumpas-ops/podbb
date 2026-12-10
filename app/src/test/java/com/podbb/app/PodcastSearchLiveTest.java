@@ -7,6 +7,15 @@ import static org.junit.Assert.*;
 public class PodcastSearchLiveTest {
 
     @Test
+    public void testItunesEpisodesFallback() throws Exception {
+        RssFetcher.FeedResult feed = RssFetcher.fetchEpisodesFromItunes("1896814771");
+        assertNotNull(feed);
+        assertFalse("Expected episodes from iTunes lookup", feed.episodes.isEmpty());
+        assertNotNull(feed.episodes.get(0).audioUrl);
+        assertTrue(feed.episodes.get(0).audioUrl.startsWith("http"));
+    }
+
+    @Test
     public void testBuzzsproutFeed() throws Exception {
         String xml = HttpHelper.fetchString("https://rss.buzzsprout.com/2620738.rss");
         assertNotNull(xml);
