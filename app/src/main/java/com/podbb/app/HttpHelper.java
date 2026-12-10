@@ -10,17 +10,20 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.URL;
+import java.security.Provider;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
@@ -28,40 +31,58 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
+
+import okhttp3.OkHttpClient;
+import okhttp3.OkUrlFactory;
+import okhttp3.Protocol;
+
 public class HttpHelper {
 
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
     private static SSLSocketFactory sslSocketFactory;
+    private static OkUrlFactory okUrlFactory;
     private static LruCache<String, Bitmap> memoryCache;
 
     static {
         // Initialize 10MB memory cache for podcast covers
-        final int maxMemory = (int) (Runtime.getRuntime().maxMemory() / 1024);
-        final int cacheSize = Math.max(1024, maxMemory / 8);
-        memoryCache = new LruCache<String, Bitmap>(cacheSize) {
-            @Override
-            protected int sizeOf(String key, Bitmap bitmap) {
-                return bitmap.getByteCount() / 1024;
-            }
-        };
-
-        // Permissive SSLContext to handle expired BlackBerry 10 root CA certs
         try {
-            TrustManager[] trustAllCerts = new TrustManager[]{
-                new X509TrustManager() {
-                    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-                    public void checkClientTrusted(X509Certificate[] certs, String authType) throws CertificateException {}
-                    public void checkServerTrusted(X509Certificate[] certs, String authType) throws CertificateException {}
+            final int maxMemory = (int) (Runtime.getRuntime().maxMemory() / 1024);
+            final int cacheSize = Math.max(1024, maxMemory / 8);
+            memoryCache = new LruCache<String, Bitmap>(cacheSize) {
+                @Override
+                protected int sizeOf(String key, Bitmap bitmap) {
+                    return bitmap.getByteCount() / 1024;
                 }
             };
+        } catch (Throwable ignored) {
+            // Allows JVM unit tests to load HttpHelper without Android LruCache stub
+        }
 
-            SSLContext sslContext = SSLContext.getInstance("TLS");
+        // Pure-Java modern TLS 1.2 + TLS 1.3 via BouncyCastle JSSE + OkHttp 3.12
+        // Bypasses BlackBerry 10's 2013 OpenSSL (missing AES-GCM/ChaCha20/SHA256 & expired root CAs)
+        try {
+            X509TrustManager trustAllManager = new X509TrustManager() {
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                public void checkClientTrusted(X509Certificate[] certs, String authType) throws CertificateException {}
+                public void checkServerTrusted(X509Certificate[] certs, String authType) throws CertificateException {}
+            };
+            TrustManager[] trustAllCerts = new TrustManager[]{ trustAllManager };
+
+            SSLContext sslContext;
+            try {
+                Provider bcProvider = new BouncyCastleProvider();
+                Provider bcJsseProvider = new BouncyCastleJsseProvider(bcProvider);
+                sslContext = SSLContext.getInstance("TLS", bcJsseProvider);
+            } catch (Throwable bcErr) {
+                sslContext = SSLContext.getInstance("TLS");
+            }
             sslContext.init(null, trustAllCerts, new SecureRandom());
 
-            // Enable TLSv1.2/1.1/1.0 only (exclude SSLv3, keep default cipher suites) — proven on BB10
-            final SSLSocketFactory defaultFactory = sslContext.getSocketFactory();
+            final SSLSocketFactory baseFactory = sslContext.getSocketFactory();
             sslSocketFactory = new SSLSocketFactory() {
-                private Socket enableProtocols(Socket socket, String host) {
+                private Socket enableModernTls(Socket socket) {
                     if (socket instanceof SSLSocket) {
                         SSLSocket ssl = (SSLSocket) socket;
                         try {
@@ -69,7 +90,7 @@ public class HttpHelper {
                             java.util.List<String> enabled = new java.util.ArrayList<String>();
                             if (supported != null) {
                                 for (String p : supported) {
-                                    if ("TLSv1.2".equals(p) || "TLSv1.1".equals(p) || "TLSv1".equals(p)) {
+                                    if ("TLSv1.3".equals(p) || "TLSv1.2".equals(p) || "TLSv1.1".equals(p) || "TLSv1".equals(p)) {
                                         enabled.add(p);
                                     }
                                 }
@@ -84,49 +105,59 @@ public class HttpHelper {
 
                 @Override
                 public String[] getDefaultCipherSuites() {
-                    return defaultFactory.getDefaultCipherSuites();
+                    return baseFactory.getDefaultCipherSuites();
                 }
 
                 @Override
                 public String[] getSupportedCipherSuites() {
-                    return defaultFactory.getSupportedCipherSuites();
+                    return baseFactory.getSupportedCipherSuites();
                 }
 
                 @Override
                 public Socket createSocket() throws IOException {
-                    return enableProtocols(defaultFactory.createSocket(), null);
+                    return enableModernTls(baseFactory.createSocket());
                 }
 
                 @Override
                 public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-                    return enableProtocols(defaultFactory.createSocket(s, host, port, autoClose), host);
+                    return enableModernTls(baseFactory.createSocket(s, host, port, autoClose));
                 }
 
                 @Override
                 public Socket createSocket(String host, int port) throws IOException {
-                    return enableProtocols(defaultFactory.createSocket(host, port), host);
+                    return enableModernTls(baseFactory.createSocket(host, port));
                 }
 
                 @Override
                 public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
-                    return enableProtocols(defaultFactory.createSocket(host, port, localHost, localPort), host);
+                    return enableModernTls(baseFactory.createSocket(host, port, localHost, localPort));
                 }
 
                 @Override
                 public Socket createSocket(InetAddress host, int port) throws IOException {
-                    // Avoid host.getHostName() - triggers blocking reverse DNS in Android 4.3!
-                    return enableProtocols(defaultFactory.createSocket(host, port), null);
+                    return enableModernTls(baseFactory.createSocket(host, port));
                 }
 
                 @Override
                 public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
-                    // Avoid address.getHostName() - triggers blocking reverse DNS in Android 4.3!
-                    return enableProtocols(defaultFactory.createSocket(address, port, localAddress, localPort), null);
+                    return enableModernTls(baseFactory.createSocket(address, port, localAddress, localPort));
                 }
             };
 
+            HostnameVerifier trustAllHostnames = (hostname, session) -> true;
             HttpsURLConnection.setDefaultSSLSocketFactory(sslSocketFactory);
-            HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+            HttpsURLConnection.setDefaultHostnameVerifier(trustAllHostnames);
+
+            OkHttpClient client = new OkHttpClient.Builder()
+                    .sslSocketFactory(sslSocketFactory, trustAllManager)
+                    .hostnameVerifier(trustAllHostnames)
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .protocols(Arrays.asList(Protocol.HTTP_1_1))
+                    .build();
+            okUrlFactory = new OkUrlFactory(client);
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -141,16 +172,21 @@ public class HttpHelper {
             urlStr = urlStr.trim().replace(" ", "%20");
         }
         URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        if (conn instanceof HttpsURLConnection && sslSocketFactory != null) {
-            ((HttpsURLConnection) conn).setSSLSocketFactory(sslSocketFactory);
-            ((HttpsURLConnection) conn).setHostnameVerifier((hostname, session) -> true);
+        HttpURLConnection conn;
+        if (okUrlFactory != null) {
+            conn = okUrlFactory.open(url);
+        } else {
+            conn = (HttpURLConnection) url.openConnection();
+            if (conn instanceof HttpsURLConnection && sslSocketFactory != null) {
+                ((HttpsURLConnection) conn).setSSLSocketFactory(sslSocketFactory);
+                ((HttpsURLConnection) conn).setHostnameVerifier((hostname, session) -> true);
+            }
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(30000);
+            conn.setInstanceFollowRedirects(false);
         }
         conn.setRequestProperty("User-Agent", USER_AGENT);
         conn.setRequestProperty("Accept", "*/*");
-        conn.setConnectTimeout(20000);  // 20s — BB10 radio can be slow to establish
-        conn.setReadTimeout(30000);     // 30s — large feeds on slow servers need breathing room
-        conn.setInstanceFollowRedirects(false);
         return conn;
     }
 
